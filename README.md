@@ -6,7 +6,7 @@ A music visualizer for Windows that turns TV static into an acid trip. It plays 
 
 ## Run it
 
-Download [`AcidTunes.exe`](AcidTunes.exe) and double-click it. There is nothing to install.
+Download [`AcidTunes.exe`](https://github.com/minecraftGman/AcidTunes/releases/latest/download/AcidTunes.exe) and double-click it. There is nothing to install.
 
 You need 64-bit Windows and a graphics card with OpenGL 3.3. The file isn't signed, so Windows may show a blue warning: click **More info**, then **Run anyway**.
 
