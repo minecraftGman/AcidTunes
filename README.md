@@ -1,10 +1,10 @@
 # AcidTunes
 
-A music visualizer for Windows that turns TV static into an acid trip. It plays your MP3s, or reacts to whatever your PC is playing (Spotify, YouTube, games).
+A music visualizer for Windows and Android that turns TV static into an acid trip. It plays your MP3s, or reacts to whatever your PC is playing (Spotify, YouTube, games).
 
 > **Photosensitivity warning:** this flickers heavily, and Tunnel mode strobes. Don't use it if you or anyone nearby has photosensitive epilepsy.
 
-## Run it
+## Windows
 
 Download [`AcidTunes.exe`](https://github.com/minecraftGman/AcidTunes/releases/latest/download/AcidTunes.exe) and double-click it. There is nothing to install.
 
@@ -12,7 +12,7 @@ You need 64-bit Windows and a graphics card with OpenGL 3.3. The file isn't sign
 
 **Quickest start:** play something on Spotify or YouTube, press **L**, then **F** for fullscreen.
 
-## Playing music
+### Playing music
 
 - **P** picks your music folder. Its subfolders show up as playlists at the bottom of the window.
 - **Ctrl+O** opens songs (.mp3, .wav, .flac). You can also drop songs or folders on the window.
@@ -20,7 +20,7 @@ You need 64-bit Windows and a graphics card with OpenGL 3.3. The file isn't sign
 
 AcidTunes never searches your PC. It only reads what you choose, and it remembers your music folder in `%APPDATA%\AcidTunes folder.txt`.
 
-## Keys
+### Keys
 
 | Key | Does |
 |---|---|
@@ -39,7 +39,19 @@ AcidTunes never searches your PC. It only reads what you choose, and it remember
 | H | Show / hide the controls |
 | Esc | Quit |
 
+## Android
+
+Download [`AcidTunes.apk`](https://github.com/minecraftGman/AcidTunes/releases/latest/download/AcidTunes.apk) on your phone and tap it to install. You need Android 5 or newer. Android will ask you to allow installs from your browser, because the app isn't from the Play Store.
+
+- **Phone audio** reacts to whatever your phone is playing. Start a song in Spotify or another app, open AcidTunes and tap it. Prev, Play / pause and Next then control that app. Android requires the microphone permission for this, but nothing is recorded or saved. On phones that don't share their sound, it uses the mic instead.
+- **Music folder** and **Open songs** play your own files. Subfolders show up as playlists.
+- **Tap the picture** to show or hide the controls.
+
+The app picks the picture quality your phone can handle and remembers it.
+
 ## Build it
+
+### Windows
 
 Written in C with OpenGL 3.3. You need Python 3 and MinGW-w64. From the `source` folder:
 
@@ -49,6 +61,17 @@ x86_64-w64-mingw32-gcc -O2 main.c -o AcidTunes.exe -mwindows -municode -lopengl3
 ```
 
 `gen.py` packs the `.glsl` shaders into `shaders.h`. On Windows, with MinGW on your PATH, use `python` and `gcc` instead.
+
+### Android
+
+Plain Java and OpenGL ES 3.0, using the same shaders as the Windows version. On Ubuntu:
+
+```
+sudo apt install aapt apksigner zipalign dalvik-exchange libandroid-23-java openjdk-17-jdk-headless
+sh android/build.sh
+```
+
+The first build makes its own signing key, so uninstall the released app before installing yours.
 
 ## Credits
 

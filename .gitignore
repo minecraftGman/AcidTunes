@@ -1,2 +1,8 @@
 *.exe
+*.apk
+*.idsig
+*.keystore
+*.jks
 source/shaders.h
+android/build/
+android/assets/
