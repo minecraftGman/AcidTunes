@@ -43,7 +43,7 @@ public final class MainActivity extends Activity implements Player.Events, Audio
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         WindowManager.LayoutParams rate = getWindow().getAttributes(); rate.preferredRefreshRate = 60; getWindow().setAttributes(rate);      // the visuals run at 30, so 120 Hz is wasted work
         if (Build.VERSION.SDK_INT >= 28) try { WindowManager.LayoutParams lp = getWindow().getAttributes(); WindowManager.LayoutParams.class.getField("layoutInDisplayCutoutMode").setInt(lp, 1); getWindow().setAttributes(lp); } catch (Exception e) { }
-        player = new Player(this, this); engine = new Engine(System.nanoTime()); engine.mode = mode; for (int i = 0; i < 2; i++) engine.quality[i] = prefs.getFloat("quality" + i, engine.quality[i]);
+        player = new Player(this, this); engine = new Engine(System.nanoTime()); engine.mode = mode; for (int i = 0; i < engine.quality.length; i++) engine.quality[i] = prefs.getFloat("quality" + i, engine.quality[i]);
         gl = new GLSurfaceView(this); gl.setEGLContextClientVersion(3); gl.setEGLConfigChooser(8, 8, 8, 0, 0, 0); gl.setPreserveEGLContextOnPause(true); gl.setRenderer(new Draw());
         gl.addOnLayoutChangeListener(new View.OnLayoutChangeListener() { public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {      // no need to fill a 1440p screen with noise
             int w = r - l, h = b - t; if (w <= 0 || h <= 0 || (w == or - ol && h == ob - ot)) return; float k = Math.min(1, 900f / Math.min(w, h)); gl.getHolder().setFixedSize(Math.round(w * k), Math.round(h * k)); } });
@@ -75,7 +75,7 @@ public final class MainActivity extends Activity implements Player.Events, Audio
         item(f, "Music folder", new Do() { public void go() { pick(PICK_FOLDER); } });
         item(f, "Open songs", new Do() { public void go() { pick(PICK_SONGS); } });
         phoneB = item(f, "Phone audio", new Do() { public void go() { listen(); } }); phoneB.box = true;
-        modeB = item(f, "Trip", new Do() { public void go() { mode = 1 - mode; prefs.edit().putInt("mode", mode).apply(); final int m = mode; gl.queueEvent(new Runnable() { public void run() { engine.mode = m; } }); } });
+        modeB = item(f, "Trip", new Do() { public void go() { mode = (mode + 1) % (engine.noDream ? 2 : 3); prefs.edit().putInt("mode", mode).apply(); final int m = mode; gl.queueEvent(new Runnable() { public void run() { engine.mode = m; } }); } });
         item(f, "Re-form", new Do() { public void go() { gl.queueEvent(new Runnable() { public void run() { engine.reform(); } }); } });
         item(f, "Intensity -", new Do() { public void go() { intensity(-.15f); } });
         item(f, "Intensity +", new Do() { public void go() { intensity(.15f); } });
@@ -85,14 +85,14 @@ public final class MainActivity extends Activity implements Player.Events, Audio
     }
     void intensity(float d) { trip = Math.max(.2f, Math.min(2.5f, trip + d)); final float t = trip; gl.queueEvent(new Runnable() { public void run() { engine.trip = t; } }); }
     void sync() {
-        play.set(player.listening() ? "Play / pause" : player.playing() ? "Pause" : "Play"); shuf.on(shuffle); rep.on(repeat); phoneB.on(player.listening()); phoneB.set(player.onMic() ? "Phone audio (mic)" : "Phone audio"); modeB.set(mode == 1 ? "Tunnel mode" : "Trip mode");
+        play.set(player.listening() ? "Play / pause" : player.playing() ? "Pause" : "Play"); shuf.on(shuffle); rep.on(repeat); phoneB.on(player.listening()); phoneB.set(player.onMic() ? "Phone audio (mic)" : "Phone audio"); modeB.set(mode == 2 ? "Dream mode" : mode == 1 ? "Tunnel mode" : "Trip mode");
         for (Playlist p : lists) if (p.view != null) p.view.on(p == current && !player.listening());
         listScroll.setVisibility(lists.isEmpty() ? View.GONE : View.VISIBLE);
     }
     @SuppressWarnings("deprecation") void immersive() { getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY); }
     @Override public void onWindowFocusChanged(boolean f) { super.onWindowFocusChanged(f); if (f) immersive(); }
     @Override protected void onResume() { super.onResume(); gl.onResume(); }
-    @Override protected void onPause() { prefs.edit().putFloat("quality0", engine.quality[0]).putFloat("quality1", engine.quality[1]).apply(); gl.onPause(); super.onPause(); }
+    @Override protected void onPause() { SharedPreferences.Editor ed = prefs.edit(); for (int i = 0; i < engine.quality.length; i++) ed.putFloat("quality" + i, engine.quality[i]); ed.apply(); gl.onPause(); super.onPause(); }
     @Override protected void onStart() { super.onStart(); if (wasListening) { wasListening = false; player.startPhone(); } sync(); }
     @Override protected void onStop() { if (player.listening()) { wasListening = true; player.stopAll(); idx = -1; } else player.pause(true); super.onStop(); }
     @Override protected void onDestroy() { player.stopAll(); unregisterReceiver(unplugged); io.shutdownNow(); super.onDestroy(); }
@@ -192,7 +192,7 @@ public final class MainActivity extends Activity implements Player.Events, Audio
         long last; boolean bad;
         String asset(String n) throws IOException { InputStream i = getAssets().open(n + ".glsl"); ByteArrayOutputStream o = new ByteArrayOutputStream(); byte[] b = new byte[8192]; for (int k; (k = i.read(b)) > 0; ) o.write(b, 0, k); i.close(); return o.toString("UTF-8"); }
         public void onSurfaceCreated(GL10 g, EGLConfig c) {
-            bad = false; try { engine.create(new String[]{asset("fractal"), asset("sim_tunnel"), asset("present_tunnel"), asset("sim_field"), asset("present_field")}); }
+            bad = false; try { engine.create(new String[]{asset("fractal"), asset("sim_tunnel"), asset("present_tunnel"), asset("sim_field"), asset("present_field"), asset("flame.vert"), asset("flame_dot"), asset("dream_warp"), asset("present_dream")}); }
             catch (final Exception e) { bad = true; final File f = new File(getFilesDir(), "crash.txt"); save(f, e); runOnUiThread(new Runnable() { public void run() { showCrash(f); } }); }
         }
         public void onSurfaceChanged(GL10 g, int w, int h) { engine.size(w, h); last = 0; }

@@ -18,10 +18,13 @@ public final class Engine {
     static final int FN = 2048, SPEC = 256, MAXR = 20, TYPES = 20, MAXW = 8;
     static final float DT = 1f / 30f, PI = 3.14159265f;
 
-    public int mode = 0;            // 0 Trip, 1 Tunnel
+    public int mode = 0;            // 0 Trip, 1 Tunnel, 2 Dream
     public float trip = 1f;
     /** Picture size per mode, found by itself and remembered between runs. Starts low and climbs, so it never starts laggy. */
-    public final float[] quality = {.65f, .6f}; final float[] cap = {1, 1};
+    public final float[] quality = {.65f, .6f, .6f}; final float[] cap = {1, 1, 1};
+    /** Set if this phone can't run Dream; the other two still work. */
+    public volatile boolean noDream;
+    Dream dream;
     final Random rnd;
     public Engine(long seed) { rnd = new Random(seed); init(); }
     float fr() { return rnd.nextFloat(); }
@@ -78,7 +81,7 @@ public final class Engine {
     }
     /** Every song is born from static. */
     public void newSong() { signal = 0; resetTrip(); }
-    public void reform() { reshuffle(); roll = (float) Math.floor(roll) + 1; if (mode == 0) { newScene(); for (int i = 0; i < nRegs; i++) regs[i].life = regs[i].age; } }
+    public void reform() { reshuffle(); roll = (float) Math.floor(roll) + 1; if (mode == 2 && dream != null) dream.next(1.5f); if (mode == 0) { newScene(); for (int i = 0; i < nRegs; i++) regs[i].life = regs[i].age; } }
 
     void wave(float x, float y) {
         int k = 0; for (int i = 0; i < MAXW; i++) { if (wAge[i] < 0) { k = i; break; } if (wAge[i] > wAge[k]) k = i; }
@@ -192,17 +195,19 @@ public final class Engine {
 
     // ---- renderer
     static final String VS = "#version 300 es\nvoid main(){ vec2 v = vec2(float((gl_VertexID<<1)&2), float(gl_VertexID&2)); gl_Position = vec4(v*2.-1., 0., 1.); }\n";
-    int pFrac, pSimT, pPreT, pSimF, pPreF, specTex, vao, cur, W = 1, H = 1; boolean half;
-    final int[] tex = new int[3], fb = new int[3], tw = new int[3], th = new int[3]; int ping; int builtMode = -1;
-    final HashMap<Integer, Integer> locs = new HashMap<Integer, Integer>(); final ByteBuffer specBuf = ByteBuffer.allocateDirect(SPEC);
+    int pFrac, pSimT, pPreT, pSimF, pPreF, pFlame, pWarp, pDream, waveTex, specTex, vao, cur, W = 1, H = 1; boolean half;
+    final int[] tex = new int[5], fb = new int[5], tw = new int[5], th = new int[5];    // picture x2, fractal, flame light x2
+    int ping; int builtMode = -1;
+    final HashMap<Integer, Integer> locs = new HashMap<Integer, Integer>(); final ByteBuffer specBuf = ByteBuffer.allocateDirect(SPEC), waveBuf = ByteBuffer.allocateDirect(512);
     final int[] one = new int[1];
 
     int shader(int type, String s) {
         int h = GLES30.glCreateShader(type); GLES30.glShaderSource(h, s); GLES30.glCompileShader(h); GLES30.glGetShaderiv(h, GLES30.GL_COMPILE_STATUS, one, 0);
         if (one[0] == 0) throw new RuntimeException("shader: " + GLES30.glGetShaderInfoLog(h)); return h;
     }
-    int program(String fs) {
-        int p = GLES30.glCreateProgram(); GLES30.glAttachShader(p, shader(GLES30.GL_VERTEX_SHADER, VS)); GLES30.glAttachShader(p, shader(GLES30.GL_FRAGMENT_SHADER, fs));
+    int program(String fs) { return program(VS, fs); }
+    int program(String vs, String fs) {
+        int p = GLES30.glCreateProgram(); GLES30.glAttachShader(p, shader(GLES30.GL_VERTEX_SHADER, vs)); GLES30.glAttachShader(p, shader(GLES30.GL_FRAGMENT_SHADER, fs));
         GLES30.glLinkProgram(p); GLES30.glGetProgramiv(p, GLES30.GL_LINK_STATUS, one, 0);
         if (one[0] == 0) throw new RuntimeException("link: " + GLES30.glGetProgramInfoLog(p)); return p;
     }
@@ -213,19 +218,23 @@ public final class Engine {
     void tex(String n, int unit, int t) { GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, t); GLES30.glUniform1i(loc(n), unit); }
     void param(int k, int v) { GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, k, v); }
 
-    /** New GL context. Shader order: fractal, sim_tunnel, present_tunnel, sim_field, present_field. */
+    /** New GL context. Shader order: fractal, sim_tunnel, present_tunnel, sim_field, present_field, flame.vert, flame_dot, dream_warp, present_dream. */
     public void create(String[] fs) {
-        locs.clear(); cur = 0; builtMode = -1; for (int i = 0; i < 3; i++) tex[i] = fb[i] = 0;
+        locs.clear(); cur = 0; builtMode = -1; for (int i = 0; i < 5; i++) tex[i] = fb[i] = 0;
         String ext = GLES30.glGetString(GLES30.GL_EXTENSIONS); half = ext != null && (ext.contains("EXT_color_buffer_half_float") || ext.contains("EXT_color_buffer_float"));
         pFrac = program(fs[0]); pSimT = program(fs[1]); pPreT = program(fs[2]); pSimF = program(fs[3]); pPreF = program(fs[4]);
+        noDream = false; try { pFlame = program(fs[5], fs[6]); pWarp = program(fs[7]); pDream = program(fs[8]); if (dream == null) dream = new Dream(rnd); } catch (RuntimeException e) { noDream = true; }
         GLES30.glGenVertexArrays(1, one, 0); vao = one[0]; GLES30.glBindVertexArray(vao); GLES30.glDisable(GLES30.GL_DITHER);
-        GLES30.glGenTextures(1, one, 0); specTex = one[0]; GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, specTex); GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1);
-        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8, SPEC, 1, 0, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, null);
-        param(GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR); param(GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR);
-        param(GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE); param(GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE);
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1); specTex = strip(SPEC); waveTex = strip(512);
         warm();
     }
-    public void size(int w, int h) { W = Math.max(1, w); H = Math.max(1, h); float s = Math.min(W, H); ax = W / s; ay = H / s; builtMode = -1; }
+    int strip(int n) {
+        GLES30.glGenTextures(1, one, 0); int t = one[0]; GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, t);
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_R8, n, 1, 0, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, null);
+        param(GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR); param(GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR);
+        param(GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE); param(GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE); return t;
+    }
+    public void size(int w, int h) { W = Math.max(1, w); H = Math.max(1, h); float s = Math.min(W, H); ax = W / s; ay = H / s; if (dream != null) dream.wide = W >= H; builtMode = -1; }
     void target(int i, int w, int h, boolean mips) {
         GLES30.glGenTextures(1, one, 0); tex[i] = one[0]; tw[i] = w; th[i] = h; GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[i]);
         if (half) GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F, w, h, 0, GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, null);
@@ -242,25 +251,30 @@ public final class Engine {
         float k = Math.min(1, (mode == 1 ? 600f : 720f) / Math.min(W, H) * quality[mode]);      // short side in pixels
         int w = Math.max(16, Math.round(W * k)), h = Math.max(16, Math.round(H * k));
         target(0, w, h, true); target(1, w, h, true); target(2, Math.max(8, w / 2), Math.max(8, h / 2), false);
+        for (int i = 3; i < 5; i++) if (mode == 2) target(i, w, h, true); else tex[i] = fb[i] = 0;
+        dots = Math.max(60000, Math.min(240000, (int) (w * (float) h * .42f)));
         if (keep) {                                                                             // only the size changed: carry the picture over
-            GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, of[ping]); GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, fb[ping]);
-            GLES30.glBlitFramebuffer(0, 0, ow, oh, 0, 0, w, h, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_LINEAR);
-            GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[ping]); GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D);
+            for (int i = ping; i < (mode == 2 ? 5 : 2); i += 3) {
+                GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, of[i]); GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, fb[i]);
+                GLES30.glBlitFramebuffer(0, 0, ow, oh, 0, 0, w, h, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_LINEAR);
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[i]); GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D);
+            }
         } else clear = true;
-        for (int i = 0; i < 3; i++) free(ot[i], of[i]);
+        for (int i = 0; i < 5; i++) free(ot[i], of[i]);
         builtMode = mode; resized = false; settle = Math.max(settle, 6); slow = 0; slowN = 0;
     }
     /** Phones finish compiling a shader the first time it draws. Do that now, tiny and unseen, instead of mid-song. */
     void warm() {
         int m = mode, w0 = W, h0 = H; float s0 = signal; W = H = 16; signal = 1;
-        for (mode = 0; mode < 2; mode++) { build(); step(0); step(0); present(fb[1 - ping], 0); }
+        for (mode = 0; mode < (noDream ? 2 : 3); mode++) { build(); step(0); step(0); present(fb[1 - ping], 0); }
         GLES30.glFinish(); mode = m; W = w0; H = h0; signal = s0; builtMode = -1; clear = true; settle = 40;
     }
     void step(float t) {
         GLES30.glBindVertexArray(vao); GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, specTex);
         specBuf.clear(); specBuf.put(spec); specBuf.position(0);
         GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, SPEC, 1, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, specBuf);
-        if (clear) { GLES30.glClearColor(0, 0, 0, 0); for (int i = 0; i < 3; i++) { GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fb[i]); GLES30.glViewport(0, 0, tw[i], th[i]); GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT); } clear = false; }
+        if (clear) { GLES30.glClearColor(0, 0, 0, 0); for (int i = 0; i < 5; i++) if (fb[i] != 0) { GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fb[i]); GLES30.glViewport(0, 0, tw[i], th[i]); GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT); } clear = false; }
+        if (mode == 2) { dreamStep(t); return; }
         if (mode == 1 && signal > .01f) {
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fb[2]); GLES30.glViewport(0, 0, tw[2], th[2]); GLES30.glUseProgram(cur = pFrac);
             u("uRes", tw[2], th[2]); u("uTime", t); u("uCamZ", camFly); u("uBass", bass); u("uMid", mid); u("uTreb", treb); u("uBeat", beat); u("uSeed", seed); u("uKind", kind); u("uTrip", trip);
@@ -282,9 +296,40 @@ public final class Engine {
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3);
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[d]); GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D); ping = d;
     }
+    int dots = 120000; final float[] xa = new float[20], xb = new float[20], xv = new float[70], wf = new float[12];
+    void warpTo(String n, float[] w) {
+        System.arraycopy(w, 0, wf, 0, 12); wf[Dream.ZOOM] *= 1 + (.018f * bass * bass + .03f * beat + .06f * drop) * trip; wf[Dream.TURN] *= (.4f + 1.2f * mid) * trip; wf[Dream.WOB] *= (.6f + 1.2f * treb) * trip;
+        wf[Dream.SWIRL] *= (.3f + bass) * trip; wf[Dream.RIP] *= (.4f + 1.6f * beat) * trip; GLES30.glUniform4fv(loc(n), 3, wf, 0);
+    }
+    /** Dream: warp the flame's light and drop fresh grains on it, then warp the smoke it leaves behind. */
+    void dreamStep(float t) {
+        Dream D = dream; waveBuf.clear(); float g = .5f / Math.max(.05f, pk[3] * 2.2f);
+        for (int i = 0; i < 512; i++) waveBuf.put((byte) (int) (255 * Math.max(0, Math.min(1, in[FN - 1024 + i * 2] * g + .5f)))); waveBuf.position(0);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, waveTex); GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, 0, 0, 0, 512, 1, GLES30.GL_RED, GLES30.GL_UNSIGNED_BYTE, waveBuf);
+        D.step(DT, trip, bass, mid, level, beat, drop); frames++; int s = ping, d = 1 - ping; float keep = .86f - .10f * beat;
+        for (int pass = 0; pass < 2; pass++) {
+            int o = pass == 0 ? 3 : 0;
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fb[o + d]); GLES30.glViewport(0, 0, tw[d], th[d]); GLES30.glUseProgram(cur = pWarp);
+            tex("uPrev", 0, tex[o + s]); tex("uFlame", 1, tex[3 + (pass == 0 ? s : d)]); tex("uWave", 2, waveTex); u("uRes", tw[d], th[d]);
+            u("uTime", t); u("uMid", mid); u("uTreb", treb); u("uLevel", level); u("uBeat", beat); u("uSignal", signal); u("uPass", pass);
+            u("uBlend", D.blend); u("uBlendKind", D.blendKind); u("uKeep", keep); u("uSeed", seed); warpTo("uWa", D.wa); warpTo("uWb", D.wb);
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3);
+            if (pass == 0 && signal > .02f) {
+                float tot = 0, c = 0; for (int i = 0; i < Dream.NX; i++) tot += D.now.m[i][Dream.CH];
+                for (int i = 0; i < Dream.NX; i++) { float[] m = D.now.m[i]; Dream.axes(m, D.spin, xa, i * 4); c += m[Dream.CH] / tot; xb[i * 4] = m[Dream.X]; xb[i * 4 + 1] = m[Dream.Y]; xb[i * 4 + 2] = m[Dream.COL]; xb[i * 4 + 3] = i == Dream.NX - 1 ? 2 : c; System.arraycopy(m, Dream.V, xv, i * Dream.NV, Dream.NV); }
+                GLES30.glUseProgram(cur = pFlame); u("uRes", tw[d], th[d]); u("uFrame", frames & 0xFFFFF); u("uFlSym", D.now.sym); u("uGain", tw[d] * (float) th[d] / dots * (1 - keep) * 1.1f);
+                GLES30.glUniform4fv(loc("uXA"), 5, xa, 0); GLES30.glUniform4fv(loc("uXB"), 5, xb, 0); GLES30.glUniform1fv(loc("uXV"), 70, xv, 0); GLES30.glUniform3fv(loc("uPalette"), 8, D.now.pal, 0);
+                u("uFlCam", D.cx, D.cy, .98f / D.sc * (1 + .06f * beat), D.turn);
+                GLES30.glEnable(GLES30.GL_BLEND); GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE); GLES30.glDrawArrays(GLES30.GL_POINTS, 0, (int) (dots * min(1, signal * 1.4f))); GLES30.glDisable(GLES30.GL_BLEND);
+            }
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[o + d]); GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D);
+        }
+        ping = d;
+    }
     void present(int out, float t) {
-        GLES30.glBindVertexArray(vao); GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, out); GLES30.glViewport(0, 0, W, H); GLES30.glUseProgram(cur = mode == 1 ? pPreT : pPreF);
-        tex(mode == 1 ? "uSim" : "uSig", 0, tex[ping]); u("uFrame", frames & 0xFFFF); u("uSignal", signal); u("uTreb", treb); u("uVortex", vortex); u("uRes", W, H); u("uTime", t);
+        GLES30.glBindVertexArray(vao); GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, out); GLES30.glViewport(0, 0, W, H); GLES30.glUseProgram(cur = mode == 2 ? pDream : mode == 1 ? pPreT : pPreF);
+        if (mode == 2) { tex("uFlame", 1, tex[3 + ping]); u("uFoldN", dream.foldN); u("uFoldA", dream.fold); u("uEcho", dream.echo); }
+        tex(mode > 0 ? "uSim" : "uSig", 0, tex[ping]); u("uFrame", frames & 0xFFFF); u("uSignal", signal); u("uTreb", treb); u("uVortex", vortex); u("uRes", W, H); u("uTime", t);
         u("uBeat", beat); u("uBass", bass); u("uTrip", trip); u("uFlash", flash); u("uHue", hueNow); u("uInvert", invert); u("uBreath", sin(breathPh) * (.4f + .6f * level));
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3);
     }
@@ -299,7 +344,7 @@ public final class Engine {
             float avg = slow / 24; slow = 0; slowN = 0;
             if (avg > .0215f && quality[mode] > .4f) { cap[mode] = Math.max(.4f, quality[mode] * .95f); easy = 0; resize(quality[mode] * Math.max(.6f, Math.min(.9f, (float) Math.sqrt(.016f / avg)))); }
         }
-        analyse(src, now, dt);
+        if (mode == 2 && noDream) mode = 0; analyse(src, now, dt);
         if (builtMode != mode || resized) build();
         acc = Math.min(acc + dt, 1.5f * DT); if (acc >= DT) {   // never two steps in one frame: catching up only makes a slow phone slower
             acc -= DT; simT += DT; probeT += DT; boolean probe = probeT > 2 && signal > .6f && quality[mode] < cap[mode] * .98f; long t0 = 0;

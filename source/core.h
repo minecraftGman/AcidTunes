@@ -24,15 +24,16 @@ static GLuint compileShader(GLenum type, const char* src){
   if(!ok){ static char log[8192]; glGetShaderInfoLog(s, sizeof log, NULL, log); die(log); }
   return s;
 }
-static GLuint program(const char* fs){
+static GLuint program2(const char* vs, const char* fs){
   GLuint p = glCreateProgram();
-  glAttachShader(p, compileShader(GL_VERTEX_SHADER, SRC_VS));
+  glAttachShader(p, compileShader(GL_VERTEX_SHADER, vs));
   glAttachShader(p, compileShader(GL_FRAGMENT_SHADER, fs));
   glLinkProgram(p);
   GLint ok; glGetProgramiv(p, GL_LINK_STATUS, &ok);
   if(!ok){ static char log[8192]; glGetProgramInfoLog(p, sizeof log, NULL, log); die(log); }
   return p;
 }
+static GLuint program(const char* fs){ return program2(SRC_VS, fs); }
 static GLuint curProg;
 static void U1(const char* n, float v){ glUniform1f(glGetUniformLocation(curProg, n), v); }
 static void U2(const char* n, float a, float b){ glUniform2f(glGetUniformLocation(curProg, n), a, b); }
@@ -93,7 +94,7 @@ typedef struct {
   float bass, mid, treb, level, beat, seed, dir, pk[4], bassAvg, lastBeat, lastShuffle, shortE, longE, lastDrop;
   float w[8], wt[8], fracAmt, fracAmtT, mirrorW, mirrorWT, mirrorN, spiral, spiralT, kind;
   float flash, invert, camZ, breathPh, ibi, drop, kick, kickAvg, kickPrev, roll, fracFull;
-  int beats, lock, mode;   // mode 0 = Trip (patchwork), 1 = Tunnel
+  int beats, lock, mode;   // 0 = Trip (patchwork), 1 = Tunnel, 2 = Dream (flames)
 } Vis;
 static Vis V;
 static float frand(void){ return rand()/(float)RAND_MAX; }
@@ -285,15 +286,18 @@ static void analyse(int live, float now, float dt, float trip){
   endAmt = et;
 }
 
+#include "dream.h"
+
 // ------------------------------------------------------------------ Renderer
-static GLuint pFrac, pSimT, pPreT, pSig, pTrip, specTex, vao;
-static Target sim[2], frac;
-static int ping = 0, simW = 0, simH = 0;
+static GLuint pFrac, pSimT, pPreT, pSig, pTrip, pFlame, pWarp, pDream, specTex, waveTex, vao;
+static Target sim[2], frac, flame[2]; static int dreamDots = 700000;
+static int ping = 0, simW = 0, simH = 0; static Target* lastSim = NULL;
 
 static void renderInit(void){
   pFrac = program(SRC_FRACTAL);
   pSimT = program(SRC_SIM_TUNNEL); pPreT = program(SRC_PRESENT_TUNNEL);
   pSig = program(SRC_SIM_FIELD);  pTrip = program(SRC_PRESENT_FIELD);
+  pFlame = program2(SRC_FLAME_VERT, SRC_FLAME_DOT); pWarp = program(SRC_DREAM_WARP); pDream = program(SRC_PRESENT_DREAM);
   glGenVertexArrays(1, &vao); glBindVertexArray(vao);
   glGenTextures(1, &specTex); glBindTexture(GL_TEXTURE_2D, specTex);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -302,19 +306,58 @@ static void renderInit(void){
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glGenTextures(1, &waveTex); glBindTexture(GL_TEXTURE_2D, waveTex);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, 512, 1, 0, GL_RED, GL_UNSIGNED_BYTE, NULL);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
-static float modeScale(int hiQ){ return V.mode ? (hiQ ? .75f : .5f) : (hiQ ? 1.f : .7f); }
+static float modeScale(int hiQ){ if(V.mode == 2) dreamDots = hiQ ? 700000 : 250000; return V.mode ? (hiQ ? .75f : .5f) : (hiQ ? 1.f : .7f); }
 static void renderResize(int W, int H, float scale){
+  if(V.mode == 2 && H*scale > 960) scale = 960.f/H;   // Dream: enough for any monitor, keeps the grains dense
   if(!V.mode) scale *= 720.f/(H > 0 ? H : 720);   // Trip: fixed grain size on every monitor
   int w = (int)(W*scale), h = (int)(H*scale); if(w < 16) w = 16; if(h < 16) h = 16;
-  freeTarget(&sim[0]); freeTarget(&sim[1]); freeTarget(&frac);
+  freeTarget(&sim[0]); freeTarget(&sim[1]); freeTarget(&frac); freeTarget(&flame[0]); freeTarget(&flame[1]); lastSim = NULL; canvasClear = 1;
+  if(V.mode == 2) for(int i=0;i<2;i++) flame[i] = mkTarget(w, h, 1);
   sim[0] = mkTarget(w, h, 1); sim[1] = mkTarget(w, h, 1); frac = mkTarget(w/2, h/2, 0);
   simW = w; simH = h;
 }
 #define SIM_DT (1.f/30.f)
-static Target* lastSim = NULL;
+static void dreamStepGL(float t, float dt, float trip){
+  static unsigned char wv[512]; long w0 = ringPos;
+  for(int i=0;i<512;i++){ float v = ring[(w0 - 1024 + i*2 + RING) & (RING-1)]*.5f/fmaxf(.05f, V.pk[3]*2.2f) + .5f; wv[i] = (unsigned char)(255*(v < 0 ? 0 : v > 1 ? 1 : v)); }
+  if(getenv("ACID_DOTS")) dreamDots = atoi(getenv("ACID_DOTS"));
+  glBindVertexArray(vao); glBindTexture(GL_TEXTURE_2D, waveTex); glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 512, 1, GL_RED, GL_UNSIGNED_BYTE, wv);
+  if(canvasClear){ glClearColor(0,0,0,0); for(int i=0;i<4;i++){ Target* c = i < 2 ? &sim[i] : &flame[i-2]; glBindFramebuffer(GL_FRAMEBUFFER, c->fb); glViewport(0,0,c->w,c->h); glClear(GL_COLOR_BUFFER_BIT); } canvasClear = 0; }
+  dreamStep(dt, trip); simFrames++;
+  int a = ping, b = 1-ping; float keep = .86f - .10f*V.beat; float wf[2][12]; const Warp* W2[2] = {&D.wa, &D.wb};
+  for(int i=0;i<2;i++){ const Warp* w = W2[i]; float push = 1 + (.018f*V.bass*V.bass + .03f*V.beat + .06f*V.drop)*trip; float f[12] = {w->zoom*push, w->zexp, w->turn*(.4f+1.2f*V.mid)*trip, w->wob*(.6f+1.2f*V.treb)*trip, w->cx, w->cy, w->dx, w->dy, w->size, w->speed, w->swirl*(.3f+V.bass)*trip, w->rip*(.4f+1.6f*V.beat)*trip}; memcpy(wf[i], f, sizeof f); }
+  for(int pass=0;pass<2;pass++){
+    Target* set = pass ? sim : flame;
+    if(pass){ glBindTexture(GL_TEXTURE_2D, flame[b].tex); glGenerateMipmap(GL_TEXTURE_2D); }
+    glBindFramebuffer(GL_FRAMEBUFFER, set[b].fb); glViewport(0,0,set[b].w,set[b].h); glUseProgram(curProg = pWarp);
+    UT("uPrev", 0, set[a].tex); UT("uFlame", 1, flame[pass ? b : a].tex); UT("uWave", 2, waveTex); U2("uRes", (float)set[b].w, (float)set[b].h);
+    U1("uTime", t); U1("uBass", V.bass); U1("uMid", V.mid); U1("uTreb", V.treb); U1("uLevel", V.level); U1("uBeat", V.beat); U1("uSignal", signalLvl); U1("uTrip", trip); U1("uPass", (float)pass);
+    U1("uBlend", D.blend); U1("uBlendKind", D.blendKind); U1("uKeep", keep); U1("uSeed", V.seed);
+    glUniform4fv(glGetUniformLocation(curProg, "uWa"), 3, wf[0]); glUniform4fv(glGetUniformLocation(curProg, "uWb"), 3, wf[1]);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    if(!pass && signalLvl > .02f){                 // the grains land on top of the warped light
+      float A[NX*4], B[NX*4], v[NX*NV], tot = 0, c = 0; for(int i=0;i<NX;i++) tot += D.now.m[i].w;
+      for(int i=0;i<NX;i++){ const Xf* m = &D.now.m[i]; axes(m, D.spin, A+i*4); c += m->w/tot; B[i*4] = m->x; B[i*4+1] = m->y; B[i*4+2] = m->c; B[i*4+3] = i == NX-1 ? 2.f : c; memcpy(v+i*NV, m->v, sizeof m->v); }
+      glUseProgram(curProg = pFlame); U2("uRes", (float)flame[b].w, (float)flame[b].h); U1("uFrame", (float)(simFrames & 0xFFFFF)); U1("uFlSym", D.now.sym);
+      U1("uGain", (float)flame[b].w*flame[b].h/dreamDots*(1-keep)*1.1f);
+      glUniform4fv(glGetUniformLocation(curProg, "uXA"), NX, A); glUniform4fv(glGetUniformLocation(curProg, "uXB"), NX, B); glUniform1fv(glGetUniformLocation(curProg, "uXV"), NX*NV, v);
+      glUniform4f(glGetUniformLocation(curProg, "uFlCam"), D.cx, D.cy, .98f/D.sc*(1 + .06f*V.beat), D.turn); glUniform3fv(glGetUniformLocation(curProg, "uPalette"), 8, &D.now.pal[0][0]);
+      glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE); glDrawArrays(GL_POINTS, 0, (int)(dreamDots*fminf(1.f, signalLvl*1.4f))); glDisable(GL_BLEND);
+    }
+  }
+  glBindTexture(GL_TEXTURE_2D, sim[b].tex); glGenerateMipmap(GL_TEXTURE_2D); ping = b; lastSim = &sim[b];
+}
 // One fixed 30 Hz simulation step (fractal + feedback). Frame-rate independent by construction.
 static void simStep(float t, float dt, float trip){
+  if(V.mode == 2){ dreamStepGL(t, dt, trip); return; }
   glBindVertexArray(vao);
   glBindTexture(GL_TEXTURE_2D, specTex);
   glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SPEC_N, 1, GL_RED, GL_UNSIGNED_BYTE, specData);
@@ -360,7 +403,8 @@ static void presentFrame(GLuint outFb, int W, int H, float t, float trip){
   Target* dst = lastSim ? lastSim : &sim[ping];
   glBindVertexArray(vao);
   glBindFramebuffer(GL_FRAMEBUFFER, outFb); glViewport(0,0,W,H);
-  glUseProgram(curProg = V.mode ? pPreT : pTrip);
+  glUseProgram(curProg = V.mode == 2 ? pDream : V.mode ? pPreT : pTrip);
+  if(V.mode == 2){ UT("uFlame", 1, flame[ping].tex); U1("uFoldN", D.foldN); U1("uFoldA", D.fold); U1("uEcho", D.echo); }
   UT("uSim", 0, dst->tex); UT("uSig", 0, dst->tex);
   U1("uFrame", (float)simFrames); U1("uSignal", signalLvl); U1("uTreb", V.treb); U1("uVortex", vortex);
   U2("uRes", (float)W, (float)H); U1("uTime", t); U1("uBeat", V.beat); U1("uBass", V.bass); U1("uTrip", trip);

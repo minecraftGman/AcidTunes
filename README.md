@@ -4,6 +4,12 @@ A music visualizer for Windows and Android that turns TV static into an acid tri
 
 > **Photosensitivity warning:** this flickers heavily, and Tunnel mode strobes. Don't use it if you or anyone nearby has photosensitive epilepsy.
 
+## Visuals
+
+- **Trip**: patches of static that swirl, crawl and melt into each other.
+- **Tunnel**: a flight through a 3D fractal.
+- **Dream**: glowing fractal flames that morph into new ones on the beat and leave trails of smoke.
+
 ## Windows
 
 Download [`AcidTunes.exe`](https://github.com/minecraftGman/AcidTunes/releases/latest/download/AcidTunes.exe) and double-click it. There is nothing to install.
@@ -25,7 +31,7 @@ AcidTunes never searches your PC. It only reads what you choose, and it remember
 | Key | Does |
 |---|---|
 | F or Alt+Enter | Fullscreen |
-| M or Tab | Switch between Trip and Tunnel visuals |
+| M or Tab | Switch between Trip, Tunnel and Dream visuals |
 | Space | Play / pause |
 | Left / Right | Previous / next song |
 | Shift + Left / Right | Skip 10 seconds |
@@ -45,6 +51,7 @@ Download [`AcidTunes.apk`](https://github.com/minecraftGman/AcidTunes/releases/l
 
 - **Phone audio** reacts to whatever your phone is playing. Start a song in Spotify or another app, open AcidTunes and tap it. Prev, Play / pause and Next then control that app. Android requires the microphone permission for this, but nothing is recorded or saved. On phones that don't share their sound, it uses the mic instead.
 - **Music folder** and **Open songs** play your own files. Subfolders show up as playlists.
+- **Trip mode** (or Tunnel / Dream) switches the visuals.
 - **Tap the picture** to show or hide the controls.
 
 The app picks the picture quality your phone can handle and remembers it.
@@ -77,4 +84,5 @@ The first build makes its own signing key, so uninstall the released app before 
 
 - Sound: [miniaudio](https://miniaud.io) by David Reid
 - Look inspired by a clip by [@cammakingminds](https://x.com/cammakingminds)
+- Dream mode's ideas come from [Electric Sheep](https://electricsheep.org) and [MilkDrop](https://github.com/milkdrop2077/MilkDrop3); the code is original
 - Built with Claude

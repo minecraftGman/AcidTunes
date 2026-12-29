@@ -42,6 +42,7 @@ X(void, glUniform2f, (GLint, GLfloat, GLfloat)) \
 X(void, glUniform1i, (GLint, GLint)) \
 X(void, glUniform1fv, (GLint, GLsizei, const GLfloat*)) \
 X(void, glUniform4f, (GLint, GLfloat, GLfloat, GLfloat, GLfloat)) \
+X(void, glUniform3fv, (GLint, GLsizei, const GLfloat*)) \
 X(void, glUniform4fv, (GLint, GLsizei, const GLfloat*)) \
 X(void, glGenFramebuffers, (GLsizei, GLuint*)) \
 X(void, glDeleteFramebuffers, (GLsizei, const GLuint*)) \
@@ -71,6 +72,7 @@ GLFUNCS
 #define glUniform2f p_glUniform2f
 #define glUniform1i p_glUniform1i
 #define glUniform1fv p_glUniform1fv
+#define glUniform3fv p_glUniform3fv
 #define glUniform4fv p_glUniform4fv
 #define glUniform4f p_glUniform4f
 #define glGenFramebuffers p_glGenFramebuffers
@@ -293,8 +295,8 @@ static LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l){
     case 'T': if(idx >= 0 && !loopMode){ setTitleFromPath(list[idx]); titleT = 6; } break;
     case VK_OEM_PLUS: case VK_ADD: trip = fminf(2.5f, trip+.15f); break;
     case VK_OEM_MINUS: case VK_SUBTRACT: trip = fmaxf(.2f, trip-.15f); break;
-    case 'R': V.roll = floorf(V.roll) + 1.f; V.seed = frand()*10.f; if(!V.mode) for(int i=0;i<nRegs;i++) regs[i].life = regs[i].age; break;
-    case 'M': case VK_TAB: V.mode = !V.mode; resized = 1; break;
+    case 'R': V.roll = floorf(V.roll) + 1.f; V.seed = frand()*10.f; if(V.mode == 2) nextDream(1.5f); if(!V.mode) for(int i=0;i<nRegs;i++) regs[i].life = regs[i].age; break;
+    case 'M': case VK_TAB: V.mode = (V.mode+1)%3; resized = 1; break;
     }
     return 0; }
   }
@@ -427,7 +429,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hp, LPWSTR cmd, int show){
     if(showHelp){
       helpT += dt;
       static const wchar_t* it[] = { L"P  music folder", L"Ctrl+O  open songs", L"L  PC audio", L"Space  play / pause", L"Left / Right  prev / next", L"Shift+Left / Right  seek", L"Up / Down  volume",
-        L"F  fullscreen", L"M  Trip / Tunnel", L"+ / -  intensity", L"R  re-form", L"S  shuffle", L"E  repeat", L"Q  quality", L"T  song name", L"H  show / hide", L"Esc  quit", L"Hide controls" };
+        L"F  fullscreen", L"M  Trip / Tunnel / Dream", L"+ / -  intensity", L"R  re-form", L"S  shuffle", L"E  repeat", L"Q  quality", L"T  song name", L"H  show / hide", L"Esc  quit", L"Hide controls" };
       enum { NI = 18, REP = 12 }; const float gap = 22, lh = 22; float iw[NI], total = 0;
       for(int i=0;i<NI;i++){ iw[i] = (float)textW(dc, ft, it[i]) + (i == NI-1 ? 16 : i == REP ? 19 : 0); total += iw[i] + gap; }
       int rows = 1; while(rows < 8 && total/rows > (W-40)*.92f) rows++; if(rows < 2) rows = 2;       // even rows that fit the window
